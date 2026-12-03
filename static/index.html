@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="km">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ប្រព័ន្ធគ្រប់គ្រងបណ្ណាល័យ | Library Management System</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Khmer:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">📚</div>
+        <div>
+          <div class="brand-title" data-i18n="appTitle">បណ្ណាល័យ</div>
+          <div class="brand-sub" data-i18n="appSubtitle">ប្រព័ន្ធគ្រប់គ្រង</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" aria-label="Primary Navigation">
+        <button class="nav-item active" data-tab="dashboard">
+          <span class="nav-icon">◫</span>
+          <span data-i18n="navDashboard">ទិដ្ឋភាពទូទៅ</span>
+        </button>
+        <button class="nav-item" data-tab="books">
+          <span class="nav-icon">📖</span>
+          <span data-i18n="navBooks">គ្រប់គ្រងសៀវភៅ</span>
+        </button>
+        <button class="nav-item" data-tab="members">
+          <span class="nav-icon">👥</span>
+          <span data-i18n="navMembers">គ្រប់គ្រងសមាជិក</span>
+        </button>
+        <button class="nav-item" data-tab="loans">
+          <span class="nav-icon">⇄</span>
+          <span data-i18n="navLoans">ខ្ចី និងប្រគល់សៀវភៅ</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="fine-pill" id="sidebarFineInfo"></div>
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button class="lang-btn active" data-lang="km">ខ្មែរ</button>
+          <button class="lang-btn" data-lang="en">EN</button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <header class="topbar">
+        <div>
+          <h1 id="pageTitle" data-i18n="navDashboard">ទិដ្ឋភាពទូទៅ</h1>
+          <p id="pageDesc" class="muted" data-i18n="descDashboard">សង្ខេបទិន្នន័យសៀវភៅ សមាជិក និងការខ្ចីប្រគល់</p>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn btn-secondary" id="openSettingsBtn">⚙ <span data-i18n="btnSettings">កំណត់ពិន័យ</span></button>
+          <button class="btn btn-primary" id="quickBorrowBtn">+ <span data-i18n="btnRecordBorrow">កត់ត្រាការខ្ចី</span></button>
+        </div>
+      </header>
+
+      <!-- TAB 1: DASHBOARD -->
+      <section id="tab-dashboard" class="tab-panel active">
+        <div class="stats-grid" id="dashboardStats"></div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 data-i18n="dashUnreturnedTitle">សៀវភៅមិនទាន់ប្រគល់ និងហួសកំណត់</h2>
+              <p class="muted" data-i18n="dashUnreturnedSub">តាមដានសៀវភៅដែលកំពុងខ្ចី និងកាលបរិច្ឆេទត្រូវប្រគល់</p>
+            </div>
+            <div class="inline-actions">
+              <button class="btn btn-secondary btn-sm" id="dashAddBookBtn">+ <span data-i18n="btnAddBook">បញ្ចូលសៀវភៅ</span></button>
+              <button class="btn btn-secondary btn-sm" id="dashAddMemberBtn">+ <span data-i18n="btnAddMember">ចុះឈ្មោះសមាជិក</span></button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th data-i18n="colBook">សៀវភៅ</th>
+                  <th data-i18n="colMember">សមាជិក</th>
+                  <th data-i18n="colBorrowDate">ថ្ងៃខ្ចី</th>
+                  <th data-i18n="colDueDate">ថ្ងៃត្រូវប្រគល់</th>
+                  <th data-i18n="colStatus">ស្ថានភាព</th>
+                  <th data-i18n="colEstimatedFine">ពិន័យប៉ាន់ស្មាន</th>
+                  <th data-i18n="colActions">សកម្មភាព</th>
+                </tr>
+              </thead>
+              <tbody id="dashboardLoansBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: BOOKS -->
+      <section id="tab-books" class="tab-panel">
+        <div class="card">
+          <div class="toolbar">
+            <div class="search-box">
+              <span class="search-icon">🔍</span>
+              <input type="search" id="bookSearchInput" data-i18n-placeholder="phSearchBooks" placeholder="ស្វែងរកសៀវភៅតាមឈ្មោះ លេខកូដ ឬអ្នកនិពន្ធ..." />
+            </div>
+            <button class="btn btn-primary" id="addBookBtn">+ <span data-i18n="btnAddBook">បញ្ចូលសៀវភៅថ្មី</span></button>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th data-i18n="colCode">លេខកូដ</th>
+                  <th data-i18n="colBookInfo">ព័ត៌មានសៀវភៅ</th>
+                  <th data-i18n="colCategoryShelf">ប្រភេទ / ធ្នើរ</th>
+                  <th data-i18n="colStock">ស្តុក (ទំនេរ / សរុប)</th>
+                  <th data-i18n="colActions">សកម្មភាព</th>
+                </tr>
+              </thead>
+              <tbody id="booksTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: MEMBERS -->
+      <section id="tab-members" class="tab-panel">
+        <div class="card">
+          <div class="toolbar">
+            <div class="search-box">
+              <span class="search-icon">🔍</span>
+              <input type="search" id="memberSearchInput" data-i18n-placeholder="phSearchMembers" placeholder="ស្វែងរកសមាជិកតាមឈ្មោះ លេខកូដ ឬទូរស័ព្ទ..." />
+            </div>
+            <button class="btn btn-primary" id="addMemberBtn">+ <span data-i18n="btnAddMember">ចុះឈ្មោះសមាជិកថ្មី</span></button>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th data-i18n="colMemberCode">លេខកូដ</th>
+                  <th data-i18n="colMemberName">ឈ្មោះសមាជិក</th>
+                  <th data-i18n="colContact">ទំនាក់ទំនង</th>
+                  <th data-i18n="colStatus">ស្ថានភាព</th>
+                  <th data-i18n="colLoanSummary">ការខ្ចី / ពិន័យ</th>
+                  <th data-i18n="colActions">សកម្មភាព</th>
+                </tr>
+              </thead>
+              <tbody id="membersTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: LOANS -->
+      <section id="tab-loans" class="tab-panel">
+        <div class="card">
+          <div class="toolbar toolbar-wrap">
+            <div class="filter-pills" id="loanFilterPills">
+              <button class="pill active" data-filter="all" data-i18n="filterAll">ទាំងអស់</button>
+              <button class="pill" data-filter="active" data-i18n="filterActive">មិនទាន់ប្រគល់</button>
+              <button class="pill" data-filter="overdue" data-i18n="filterOverdue">ហួសកំណត់</button>
+              <button class="pill" data-filter="returned" data-i18n="filterReturned">បានប្រគល់</button>
+              <button class="pill" data-filter="fined" data-i18n="filterFined">ពិន័យមិនទាន់បង់</button>
+            </div>
+            <div class="toolbar-right">
+              <div class="search-box compact">
+                <span class="search-icon">🔍</span>
+                <input type="search" id="loanSearchInput" data-i18n-placeholder="phSearchLoans" placeholder="ស្វែងរកការខ្ចី..." />
+              </div>
+              <button class="btn btn-primary" id="loansBorrowBtn">+ <span data-i18n="btnRecordBorrow">កត់ត្រាការខ្ចី</span></button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th data-i18n="colBook">សៀវភៅ</th>
+                  <th data-i18n="colMember">សមាជិក</th>
+                  <th data-i18n="colQty">ចំនួន</th>
+                  <th data-i18n="colDates">ថ្ងៃខ្ចី / ថ្ងៃត្រូវប្រគល់</th>
+                  <th data-i18n="colReturnDate">ថ្ងៃប្រគល់ជាក់ស្តែង</th>
+                  <th data-i18n="colStatus">ស្ថានភាព</th>
+                  <th data-i18n="colFine">ការផាកពិន័យ</th>
+                  <th data-i18n="colActions">សកម្មភាព</th>
+                </tr>
+              </thead>
+              <tbody id="loansTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL BACKDROP -->
+  <div id="modalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal" id="modalBox">
+      <div class="modal-header">
+        <h3 id="modalTitle">Modal</h3>
+        <button class="icon-close" id="modalCloseBtn" aria-label="Close">✕</button>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
