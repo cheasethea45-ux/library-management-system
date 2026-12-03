@@ -2,37 +2,67 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import os
+import re
+import secrets
 import sqlite3
+import time
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from typing import Any, Iterator
 
 DEFAULT_DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "library.db")
+DEFAULT_IDLE_TIMEOUT_SECONDS = int(os.environ.get("SESSION_IDLE_TIMEOUT_SECONDS", "900"))
+MAX_SESSION_LIFETIME_SECONDS = 43200  # 12 hours absolute cap
 
 
 class LibraryError(Exception):
     """Base domain error for library operations."""
 
     status_code = 400
+    error_code = "ERROR"
+
+    def __init__(self, message: str, error_code: str | None = None) -> None:
+        super().__init__(message)
+        if error_code:
+            self.error_code = error_code
 
 
 class ValidationError(LibraryError):
     """Raised when input data fails validation."""
 
     status_code = 400
+    error_code = "VALIDATION_ERROR"
+
+
+class UnauthorizedError(LibraryError):
+    """Raised when authentication is missing, invalid, or expired."""
+
+    status_code = 401
+    error_code = "UNAUTHORIZED"
+
+
+class ForbiddenError(LibraryError):
+    """Raised when the caller lacks permission for an action."""
+
+    status_code = 403
+    error_code = "FORBIDDEN"
 
 
 class NotFoundError(LibraryError):
     """Raised when a requested entity does not exist."""
 
     status_code = 404
+    error_code = "NOT_FOUND"
 
 
 class ConflictError(LibraryError):
     """Raised when an operation violates state or uniqueness constraints."""
 
     status_code = 409
+    error_code = "CONFLICT"
 
 
 def _parse_iso_date(value: str, field_name: str) -> date:
@@ -71,6 +101,66 @@ def _parse_float(value: Any, field_name: str, minimum: float = 0.0) -> float:
     return parsed
 
 
+def validate_username(username: Any) -> str:
+    text = str(username).strip() if username is not None else ""
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{3,32}", text):
+        raise ValidationError(
+            "Username must be 3–32 characters using letters, numbers, '.', '_', or '-'."
+        )
+    return text
+
+
+def validate_password_strength(password: Any, username: str = "") -> str:
+    if not isinstance(password, str) or not password:
+        raise ValidationError("Password is required.")
+    if len(password) < 12:
+        raise ValidationError("Password must be at least 12 characters long.")
+    if not any("A" <= ch <= "Z" for ch in password):
+        raise ValidationError("Password must include at least one uppercase letter (A-Z).")
+    if not any("a" <= ch <= "z" for ch in password):
+        raise ValidationError("Password must include at least one lowercase letter (a-z).")
+    if not any("0" <= ch <= "9" for ch in password):
+        raise ValidationError("Password must include at least one digit (0-9).")
+    if not any(not ch.isalnum() and not ch.isspace() for ch in password):
+        raise ValidationError("Password must include at least one special character (e.g. !@#$%).")
+    if username and len(username.strip()) >= 3 and username.strip().lower() in password.lower():
+        raise ValidationError("Password must not contain the username.")
+    return password
+
+
+def hash_password(password: str) -> str:
+    """Hash a password with per-user random salt using scrypt."""
+    salt = os.urandom(16)
+    n, r, p = 16384, 8, 1
+    digest = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=n, r=r, p=p, dklen=32)
+    return f"scrypt${n}${r}${p}${salt.hex()}${digest.hex()}"
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    """Verify a password against a stored scrypt hash in constant time."""
+    if not isinstance(password, str) or not isinstance(stored_hash, str):
+        return False
+    parts = stored_hash.split("$")
+    if len(parts) != 6 or parts[0] != "scrypt":
+        return False
+    try:
+        n, r, p = int(parts[1]), int(parts[2]), int(parts[3])
+        salt = bytes.fromhex(parts[4])
+        expected = bytes.fromhex(parts[5])
+    except ValueError:
+        return False
+    actual = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=n, r=r, p=p, dklen=len(expected))
+    return hmac.compare_digest(actual, expected)
+
+
+def hash_session_token(raw_token: str) -> str:
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+# Precomputed dummy scrypt hash used to keep failed-login timing uniform when user is missing
+_DUMMY_PASSWORD_HASH = hash_password("Dummy!Strong#Password99")
+
+
 class LibraryDB:
     """Thread-safe SQLite data access object for books, members, loans, and settings."""
 
@@ -100,8 +190,31 @@ class LibraryDB:
                     id INTEGER PRIMARY KEY CHECK (id = 1),
                     fine_per_day REAL NOT NULL DEFAULT 1000,
                     currency TEXT NOT NULL DEFAULT 'KHR',
-                    default_loan_days INTEGER NOT NULL DEFAULT 14
+                    default_loan_days INTEGER NOT NULL DEFAULT 14,
+                    session_timeout_minutes INTEGER NOT NULL DEFAULT 15
                 );
+
+                CREATE TABLE IF NOT EXISTS admins (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    username TEXT NOT NULL UNIQUE,
+                    full_name TEXT NOT NULL DEFAULT 'Library Administrator',
+                    password_hash TEXT NOT NULL,
+                    role TEXT NOT NULL DEFAULT 'admin',
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+
+                CREATE TABLE IF NOT EXISTS sessions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    token_hash TEXT NOT NULL UNIQUE,
+                    admin_id INTEGER NOT NULL REFERENCES admins(id) ON DELETE CASCADE,
+                    created_at REAL NOT NULL,
+                    last_activity_at REAL NOT NULL,
+                    idle_timeout_seconds INTEGER NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_sessions_admin_id ON sessions(admin_id);
+                CREATE INDEX IF NOT EXISTS idx_sessions_last_activity ON sessions(last_activity_at);
 
                 CREATE TABLE IF NOT EXISTS books (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -153,10 +266,15 @@ class LibraryDB:
                 );
                 """
             )
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(settings)").fetchall()}
+            if "session_timeout_minutes" not in cols:
+                conn.execute(
+                    "ALTER TABLE settings ADD COLUMN session_timeout_minutes INTEGER NOT NULL DEFAULT 15;"
+                )
             conn.execute(
                 """
-                INSERT OR IGNORE INTO settings (id, fine_per_day, currency, default_loan_days)
-                VALUES (1, 1000, 'KHR', 14);
+                INSERT OR IGNORE INTO settings (id, fine_per_day, currency, default_loan_days, session_timeout_minutes)
+                VALUES (1, 1000, 'KHR', 14, 15);
                 """
             )
 
@@ -285,12 +403,200 @@ class LibraryDB:
             )
 
     # ------------------------------------------------------------------
+    # Admin Authentication & Expiring Sessions
+    # ------------------------------------------------------------------
+
+    def has_admin(self) -> bool:
+        with self._connect() as conn:
+            count = conn.execute("SELECT COUNT(*) FROM admins").fetchone()[0]
+            return count > 0
+
+    def ensure_admin_from_env(self) -> None:
+        """Seed initial admin from ADMIN_USERNAME / ADMIN_PASSWORD env vars if DB has no admin."""
+        username = os.environ.get("ADMIN_USERNAME", "").strip()
+        password = os.environ.get("ADMIN_PASSWORD", "")
+        if not username or not password or self.has_admin():
+            return
+        self.setup_initial_admin(username=username, password=password, full_name="Library Administrator")
+
+    def setup_initial_admin(self, username: str, password: str, full_name: str = "") -> dict[str, Any]:
+        clean_user = validate_username(username)
+        validate_password_strength(password, username=clean_user)
+        clean_name = str(full_name).strip() or "Library Administrator"
+        pw_hash = hash_password(password)
+
+        with self._connect() as conn:
+            existing_count = conn.execute("SELECT COUNT(*) FROM admins").fetchone()[0]
+            if existing_count > 0:
+                raise ConflictError("Admin account is already initialized. Please sign in.")
+            cursor = conn.execute(
+                """
+                INSERT INTO admins (username, full_name, password_hash, role)
+                VALUES (?, ?, ?, 'admin')
+                """,
+                (clean_user, clean_name, pw_hash),
+            )
+            admin_id = cursor.lastrowid
+            row = conn.execute(
+                "SELECT id, username, full_name, role, created_at FROM admins WHERE id = ?",
+                (admin_id,),
+            ).fetchone()
+            return dict(row)
+
+    def authenticate_admin(
+        self,
+        username: Any,
+        password: Any,
+        now: float | None = None,
+        idle_timeout_seconds: int | None = None,
+    ) -> tuple[str, dict[str, Any]]:
+        clean_user = str(username).strip() if username is not None else ""
+        raw_pw = str(password) if password is not None else ""
+        if not clean_user or not raw_pw:
+            raise ValidationError("Username and password are required.")
+
+        current_ts = float(now if now is not None else time.time())
+        settings = self.get_settings()
+        timeout_sec = (
+            int(idle_timeout_seconds)
+            if idle_timeout_seconds is not None
+            else int(settings.get("session_timeout_minutes", 15)) * 60
+        )
+        timeout_sec = max(1, timeout_sec)
+
+        with self._connect() as conn:
+            self._cleanup_expired_sessions_conn(conn, current_ts)
+            row = conn.execute(
+                "SELECT id, username, full_name, role, password_hash FROM admins WHERE LOWER(username) = LOWER(?)",
+                (clean_user,),
+            ).fetchone()
+            if not row:
+                verify_password(raw_pw, _DUMMY_PASSWORD_HASH)
+                raise UnauthorizedError("Invalid username or password.", error_code="INVALID_CREDENTIALS")
+            if not verify_password(raw_pw, row["password_hash"]):
+                raise UnauthorizedError("Invalid username or password.", error_code="INVALID_CREDENTIALS")
+
+            raw_token = secrets.token_urlsafe(32)
+            token_hash = hash_session_token(raw_token)
+            conn.execute(
+                """
+                INSERT INTO sessions (token_hash, admin_id, created_at, last_activity_at, idle_timeout_seconds)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (token_hash, row["id"], current_ts, current_ts, timeout_sec),
+            )
+
+        return raw_token, {
+            "id": row["id"],
+            "username": row["username"],
+            "full_name": row["full_name"],
+            "role": row["role"],
+            "idle_timeout_seconds": timeout_sec,
+        }
+
+    def _cleanup_expired_sessions_conn(self, conn: sqlite3.Connection, current_ts: float) -> None:
+        conn.execute(
+            """
+            DELETE FROM sessions
+            WHERE (? - last_activity_at) > idle_timeout_seconds
+               OR (? - created_at) > ?
+            """,
+            (current_ts, current_ts, MAX_SESSION_LIFETIME_SECONDS),
+        )
+
+    def validate_session(self, raw_token: str | None, now: float | None = None) -> dict[str, Any]:
+        if not raw_token or not isinstance(raw_token, str):
+            raise UnauthorizedError("Administrator sign-in required.", error_code="AUTH_REQUIRED")
+
+        current_ts = float(now if now is not None else time.time())
+        token_hash = hash_session_token(raw_token)
+
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT s.id AS session_id, s.created_at, s.last_activity_at, s.idle_timeout_seconds,
+                       a.id AS admin_id, a.username, a.full_name, a.role
+                FROM sessions s
+                JOIN admins a ON a.id = s.admin_id
+                WHERE s.token_hash = ?
+                """,
+                (token_hash,),
+            ).fetchone()
+
+            if not row:
+                raise UnauthorizedError("Administrator sign-in required.", error_code="AUTH_REQUIRED")
+
+            idle_elapsed = current_ts - float(row["last_activity_at"])
+            total_elapsed = current_ts - float(row["created_at"])
+            if idle_elapsed > int(row["idle_timeout_seconds"]) or total_elapsed > MAX_SESSION_LIFETIME_SECONDS:
+                conn.execute("DELETE FROM sessions WHERE id = ?", (row["session_id"],))
+                raise UnauthorizedError(
+                    "Your session expired due to inactivity. Please sign in again.",
+                    error_code="SESSION_EXPIRED",
+                )
+
+            conn.execute(
+                "UPDATE sessions SET last_activity_at = ? WHERE id = ?",
+                (current_ts, row["session_id"]),
+            )
+            remaining_idle = max(0, int(row["idle_timeout_seconds"]))
+            return {
+                "id": row["admin_id"],
+                "username": row["username"],
+                "full_name": row["full_name"],
+                "role": row["role"],
+                "idle_timeout_seconds": remaining_idle,
+            }
+
+    def revoke_session(self, raw_token: str | None) -> None:
+        if not raw_token:
+            return
+        token_hash = hash_session_token(raw_token)
+        with self._connect() as conn:
+            conn.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
+
+    def change_admin_password(
+        self,
+        admin_id: int,
+        current_password: str,
+        new_password: str,
+        keep_raw_token: str | None = None,
+    ) -> None:
+        if not current_password:
+            raise ValidationError("Current password is required.")
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, username, password_hash FROM admins WHERE id = ?",
+                (admin_id,),
+            ).fetchone()
+            if not row:
+                raise NotFoundError("Admin account not found.")
+            if not verify_password(current_password, row["password_hash"]):
+                raise UnauthorizedError("Current password is incorrect.", error_code="INVALID_CREDENTIALS")
+
+            validate_password_strength(new_password, username=row["username"])
+            new_hash = hash_password(new_password)
+            conn.execute(
+                "UPDATE admins SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (new_hash, admin_id),
+            )
+            if keep_raw_token:
+                conn.execute(
+                    "DELETE FROM sessions WHERE admin_id = ? AND token_hash != ?",
+                    (admin_id, hash_session_token(keep_raw_token)),
+                )
+            else:
+                conn.execute("DELETE FROM sessions WHERE admin_id = ?", (admin_id,))
+
+    # ------------------------------------------------------------------
     # Settings
     # ------------------------------------------------------------------
 
     def get_settings(self) -> dict[str, Any]:
         with self._connect() as conn:
-            row = conn.execute("SELECT fine_per_day, currency, default_loan_days FROM settings WHERE id = 1").fetchone()
+            row = conn.execute(
+                "SELECT fine_per_day, currency, default_loan_days, session_timeout_minutes FROM settings WHERE id = 1"
+            ).fetchone()
             return dict(row)
 
     def update_settings(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -305,13 +611,44 @@ class LibraryDB:
             "default_loan_days",
             minimum=1,
         )
+        session_timeout_minutes = _parse_int(
+            payload.get("session_timeout_minutes", current.get("session_timeout_minutes", 15)),
+            "session_timeout_minutes",
+            minimum=1,
+        )
+        if session_timeout_minutes > 240:
+            raise ValidationError("session_timeout_minutes must be at most 240 minutes.")
         currency = str(payload.get("currency", current["currency"])).strip() or "KHR"
         with self._connect() as conn:
             conn.execute(
-                "UPDATE settings SET fine_per_day = ?, currency = ?, default_loan_days = ? WHERE id = 1",
-                (fine_per_day, currency, default_loan_days),
+                """
+                UPDATE settings
+                SET fine_per_day = ?, currency = ?, default_loan_days = ?, session_timeout_minutes = ?
+                WHERE id = 1
+                """,
+                (fine_per_day, currency, default_loan_days, session_timeout_minutes),
             )
         return self.get_settings()
+
+    def list_public_books(self, query: str = "") -> list[dict[str, Any]]:
+        """Return read-only catalog fields without any member or loan information."""
+        q = query.strip()
+        cols = "id, code, title, author, category, publisher, publish_year, total_copies, available_copies, shelf_location"
+        with self._connect() as conn:
+            if q:
+                like = f"%{q}%"
+                rows = conn.execute(
+                    f"""
+                    SELECT {cols}
+                    FROM books
+                    WHERE title LIKE ? OR code LIKE ? OR author LIKE ? OR category LIKE ?
+                    ORDER BY id DESC
+                    """,
+                    (like, like, like, like),
+                ).fetchall()
+            else:
+                rows = conn.execute(f"SELECT {cols} FROM books ORDER BY id DESC").fetchall()
+            return [dict(r) for r in rows]
 
     # ------------------------------------------------------------------
     # 1. Book Management

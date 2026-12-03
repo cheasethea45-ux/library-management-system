@@ -10,7 +10,136 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <div class="app-shell">
+  <!-- UNAUTHENTICATED VIEW: ADMIN LOGIN / INITIAL SETUP -->
+  <section id="authView" class="auth-screen">
+    <div class="auth-topbar">
+      <div class="auth-brand-mini">
+        <span>📚</span>
+        <strong data-i18n="appFullTitle">ប្រព័ន្ធគ្រប់គ្រងបណ្ណាល័យ</strong>
+      </div>
+      <div class="auth-topbar-right">
+        <button class="btn btn-secondary btn-sm" id="togglePublicCatalogBtn" type="button">
+          📖 <span data-i18n="btnPublicCatalog">ស្វែងរកសៀវភៅសាធារណៈ</span>
+        </button>
+        <div class="lang-switch auth-lang-switch" role="group" aria-label="Language">
+          <button class="lang-btn active" data-lang="km" type="button">ខ្មែរ</button>
+          <button class="lang-btn" data-lang="en" type="button">EN</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="auth-center">
+      <div class="auth-card">
+        <div class="auth-hero">
+          <div class="auth-hero-badge">🔐 <span data-i18n="authSecureBadge">ការពារទិន្នន័យបណ្ណាល័យ</span></div>
+          <div class="auth-hero-icon">📚</div>
+          <h1 data-i18n="authHeroTitle">ប្រព័ន្ធគ្រប់គ្រងបណ្ណាល័យ</h1>
+          <p class="auth-hero-desc" data-i18n="authHeroDesc">
+            ចូលប្រើប្រាស់សម្រាប់អ្នកគ្រប់គ្រងដែលមានសិទ្ធិ ដើម្បីការពារព័ត៌មានសមាជិក លេខទូរស័ព្ទ អ៊ីមែល និងប្រវត្តិការខ្ចីសៀវភៅ។
+          </p>
+          <ul class="auth-feature-list">
+            <li>✓ <span data-i18n="authFeatHash">ពាក្យសម្ងាត់រក្សាទុកដោយការអ៊ិនគ្រីបសុវត្ថិភាព (scrypt)</span></li>
+            <li>✓ <span data-i18n="authFeatExpire">ផុតកំណត់សម័យប្រើប្រាស់ស្វ័យប្រវត្តិពេលអសកម្ម</span></li>
+            <li>✓ <span data-i18n="authFeatMember">ការពារព័ត៌មានសមាជិក និងប្រវត្តិខ្ចីសៀវភៅ</span></li>
+          </ul>
+        </div>
+
+        <div class="auth-form-panel">
+          <div id="authAlert" class="auth-alert hidden" role="alert"></div>
+
+          <!-- Login Form -->
+          <form id="loginForm" class="auth-form hidden">
+            <h2 data-i18n="loginHeading">ចូលប្រើប្រាស់អ្នកគ្រប់គ្រង</h2>
+            <p class="muted" data-i18n="loginSub">សូមបញ្ចូលឈ្មោះអ្នកប្រើ និងពាក្យសម្ងាត់ខ្លាំងរបស់អ្នក</p>
+
+            <div class="form-field">
+              <label for="loginUsername" data-i18n="lblUsername">ឈ្មោះអ្នកប្រើ (Username)</label>
+              <input id="loginUsername" name="username" autocomplete="username" required />
+            </div>
+
+            <div class="form-field">
+              <label for="loginPassword" data-i18n="lblPassword">ពាក្យសម្ងាត់ (Password)</label>
+              <div class="password-wrap">
+                <input id="loginPassword" name="password" type="password" autocomplete="current-password" required />
+                <button type="button" class="pw-toggle" data-target="loginPassword" aria-label="Toggle password">👁</button>
+              </div>
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-block" data-i18n="btnSignIn">ចូលប្រព័ន្ធ</button>
+          </form>
+
+          <!-- First-Time Setup Form -->
+          <form id="setupForm" class="auth-form hidden">
+            <h2 data-i18n="setupHeading">បង្កើតគណនីអ្នកគ្រប់គ្រងដំបូង</h2>
+            <p class="muted" data-i18n="setupSub">មិនទាន់មានអ្នកគ្រប់គ្រងនៅឡើយទេ។ សូមកំណត់ឈ្មោះ និងពាក្យសម្ងាត់ខ្លាំង។</p>
+
+            <div class="form-field">
+              <label for="setupUsername" data-i18n="lblUsername">ឈ្មោះអ្នកប្រើ (Username)</label>
+              <input id="setupUsername" name="username" autocomplete="username" minlength="3" required placeholder="library_admin" />
+            </div>
+
+            <div class="form-field">
+              <label for="setupFullName" data-i18n="lblAdminFullName">ឈ្មោះពេញអ្នកគ្រប់គ្រង</label>
+              <input id="setupFullName" name="full_name" placeholder="Library Administrator" />
+            </div>
+
+            <div class="form-field">
+              <label for="setupPassword" data-i18n="lblStrongPassword">ពាក្យសម្ងាត់ខ្លាំង *</label>
+              <div class="password-wrap">
+                <input id="setupPassword" name="password" type="password" autocomplete="new-password" required />
+                <button type="button" class="pw-toggle" data-target="setupPassword" aria-label="Toggle password">👁</button>
+              </div>
+            </div>
+
+            <div class="form-field">
+              <label for="setupPasswordConfirm" data-i18n="lblConfirmPassword">បញ្ជាក់ពាក្យសម្ងាត់ *</label>
+              <div class="password-wrap">
+                <input id="setupPasswordConfirm" name="password_confirm" type="password" autocomplete="new-password" required />
+                <button type="button" class="pw-toggle" data-target="setupPasswordConfirm" aria-label="Toggle password">👁</button>
+              </div>
+            </div>
+
+            <div class="pw-rules" id="setupPwRules"></div>
+
+            <button type="submit" class="btn btn-primary btn-block" data-i18n="btnCreateAdmin">បង្កើតគណនី និងចូលប្រព័ន្ធ</button>
+          </form>
+        </div>
+      </div>
+
+      <!-- Read-Only Public Book Catalog (zero member PII) -->
+      <div id="publicCatalogCard" class="card public-catalog-card hidden">
+        <div class="card-header">
+          <div>
+            <h2 data-i18n="publicCatalogTitle">កាតាឡុកសៀវភៅសាធារណៈ (អានតែប៉ុណ្ណោះ)</h2>
+            <p class="muted" data-i18n="publicCatalogSub">អាចស្វែងរកសៀវភៅ និងចំនួនទំនេរក្នុងស្តុក — ព័ត៌មានសមាជិកត្រូវបានការពារ</p>
+          </div>
+          <button class="btn btn-secondary btn-sm" id="closePublicCatalogBtn" type="button">✕</button>
+        </div>
+        <div class="toolbar">
+          <div class="search-box">
+            <span class="search-icon">🔍</span>
+            <input type="search" id="publicBookSearchInput" data-i18n-placeholder="phSearchBooks" placeholder="ស្វែងរកសៀវភៅតាមឈ្មោះ លេខកូដ ឬអ្នកនិពន្ធ..." />
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th data-i18n="colCode">លេខកូដ</th>
+                <th data-i18n="colBookInfo">ព័ត៌មានសៀវភៅ</th>
+                <th data-i18n="colCategoryShelf">ប្រភេទ / ធ្នើរ</th>
+                <th data-i18n="colStock">ស្តុក (ទំនេរ / សរុប)</th>
+              </tr>
+            </thead>
+            <tbody id="publicBooksTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- AUTHENTICATED ADMIN WORKSPACE -->
+  <div id="appShell" class="app-shell hidden">
     <aside class="sidebar">
       <div class="brand">
         <div class="brand-mark">📚</div>
@@ -40,10 +169,15 @@
       </nav>
 
       <div class="sidebar-footer">
+        <div class="admin-badge" id="adminSessionInfo"></div>
         <div class="fine-pill" id="sidebarFineInfo"></div>
+        <div class="sidebar-auth-actions">
+          <button class="btn btn-ghost-light btn-sm" id="changePasswordBtn" type="button">🔑 <span data-i18n="btnChangePassword">ប្តូរពាក្យសម្ងាត់</span></button>
+          <button class="btn btn-ghost-light btn-sm" id="logoutBtn" type="button">⎋ <span data-i18n="btnLogout">ចាកចេញ</span></button>
+        </div>
         <div class="lang-switch" role="group" aria-label="Language">
-          <button class="lang-btn active" data-lang="km">ខ្មែរ</button>
-          <button class="lang-btn" data-lang="en">EN</button>
+          <button class="lang-btn active" data-lang="km" type="button">ខ្មែរ</button>
+          <button class="lang-btn" data-lang="en" type="button">EN</button>
         </div>
       </div>
     </aside>

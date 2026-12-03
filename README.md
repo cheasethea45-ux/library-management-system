@@ -22,6 +22,13 @@ A bilingual (Khmer `ខ្មែរ` / English `EN`) Library Management System b
 
 ---
 
+## Security & Access Control
+
+- **Protected Admin Login**: Administrator authentication uses salted `scrypt` password hashing (`hashlib.scrypt` + `hmac.compare_digest`), never plaintext passwords.
+- **Strong Password Policy**: Enforces at least 12 characters with uppercase, lowercase, digit, and special character.
+- **Auto-Expiring Inactive Sessions**: Server-side `HttpOnly` session cookies automatically expire after inactivity (default 15 minutes, configurable in Settings or via `SESSION_IDLE_TIMEOUT_SECONDS`).
+- **Member Privacy**: Unauthenticated visitors can only browse the read-only public book catalog (`/api/public/books`); viewing member details, phone numbers, emails, borrowing history, or modifying members requires an active administrator session.
+
 ## Run Locally
 
 Requirements: **Python 3.10+** (no external packages needed).

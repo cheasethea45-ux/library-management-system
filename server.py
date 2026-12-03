@@ -7,14 +7,16 @@ import mimetypes
 import os
 import re
 from http import HTTPStatus
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from db import LibraryDB, LibraryError, NotFoundError, ValidationError
+from db import LibraryDB, LibraryError, NotFoundError, UnauthorizedError, ValidationError
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
+SESSION_COOKIE_NAME = "lib_session"
 
 
 class LibraryRequestHandler(BaseHTTPRequestHandler):
@@ -31,14 +33,47 @@ class LibraryRequestHandler(BaseHTTPRequestHandler):
             return
         super().log_message(format, *args)
 
-    def _send_json(self, status: int, payload: Any) -> None:
+    def _send_json(
+        self,
+        status: int,
+        payload: Any,
+        extra_headers: list[tuple[str, str]] | None = None,
+    ) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if extra_headers:
+            for key, val in extra_headers:
+                self.send_header(key, val)
         self.end_headers()
         self.wfile.write(body)
+
+    def _get_session_token(self) -> str | None:
+        raw_cookie = self.headers.get("Cookie", "")
+        if not raw_cookie:
+            return None
+        cookie = SimpleCookie()
+        try:
+            cookie.load(raw_cookie)
+        except Exception:
+            return None
+        morsel = cookie.get(SESSION_COOKIE_NAME)
+        return morsel.value if morsel and morsel.value else None
+
+    def _session_cookie_header(self, token: str, clear: bool = False) -> tuple[str, str]:
+        parts = [f"{SESSION_COOKIE_NAME}={'' if clear else token}", "HttpOnly", "Path=/", "SameSite=Lax"]
+        if clear:
+            parts.append("Max-Age=0")
+        proto = self.headers.get("X-Forwarded-Proto", "").lower()
+        if proto == "https" or os.environ.get("COOKIE_SECURE") == "1":
+            parts.append("Secure")
+        return ("Set-Cookie", "; ".join(parts))
+
+    def _require_admin(self) -> dict[str, Any]:
+        return self.db.validate_session(self._get_session_token())
 
     def _read_json_body(self) -> dict[str, Any]:
         length_header = self.headers.get("Content-Length", "0")
@@ -101,6 +136,97 @@ class LibraryRequestHandler(BaseHTTPRequestHandler):
             return
 
         try:
+            # Authentication & Session endpoints (public entrypoints)
+            if path == "/api/auth/status" and method == "GET":
+                needs_setup = not self.db.has_admin()
+                token = self._get_session_token()
+                if not token or needs_setup:
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {
+                            "needs_setup": needs_setup,
+                            "authenticated": False,
+                            "admin": None,
+                            "expired": False,
+                        },
+                    )
+                    return
+                try:
+                    admin = self.db.validate_session(token)
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {
+                            "needs_setup": False,
+                            "authenticated": True,
+                            "admin": admin,
+                            "expired": False,
+                        },
+                    )
+                except UnauthorizedError as exc:
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {
+                            "needs_setup": False,
+                            "authenticated": False,
+                            "admin": None,
+                            "expired": exc.error_code == "SESSION_EXPIRED",
+                        },
+                        extra_headers=[self._session_cookie_header("", clear=True)],
+                    )
+                return
+
+            if path == "/api/auth/setup" and method == "POST":
+                body = self._read_json_body()
+                username = body.get("username", "")
+                password = body.get("password", "")
+                full_name = body.get("full_name", "")
+                self.db.setup_initial_admin(username=username, password=password, full_name=full_name)
+                token, admin = self.db.authenticate_admin(username, password)
+                self._send_json(
+                    HTTPStatus.CREATED,
+                    {"authenticated": True, "admin": admin},
+                    extra_headers=[self._session_cookie_header(token)],
+                )
+                return
+
+            if path == "/api/auth/login" and method == "POST":
+                body = self._read_json_body()
+                token, admin = self.db.authenticate_admin(body.get("username"), body.get("password"))
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"authenticated": True, "admin": admin},
+                    extra_headers=[self._session_cookie_header(token)],
+                )
+                return
+
+            if path == "/api/auth/logout" and method == "POST":
+                self.db.revoke_session(self._get_session_token())
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"authenticated": False},
+                    extra_headers=[self._session_cookie_header("", clear=True)],
+                )
+                return
+
+            if path == "/api/public/books" and method == "GET":
+                q = qs.get("q", [""])[0]
+                self._send_json(HTTPStatus.OK, {"books": self.db.list_public_books(q)})
+                return
+
+            # All routes below require an active, non-expired administrator session
+            admin = self._require_admin()
+
+            if path == "/api/auth/password" and method == "PUT":
+                body = self._read_json_body()
+                self.db.change_admin_password(
+                    admin_id=admin["id"],
+                    current_password=str(body.get("current_password", "")),
+                    new_password=str(body.get("new_password", "")),
+                    keep_raw_token=self._get_session_token(),
+                )
+                self._send_json(HTTPStatus.OK, {"updated": True})
+                return
+
             if method == "GET" and path == "/api/dashboard":
                 self._send_json(HTTPStatus.OK, self.db.get_dashboard_summary())
                 return
@@ -205,7 +331,12 @@ class LibraryRequestHandler(BaseHTTPRequestHandler):
 
             raise NotFoundError(f"Endpoint '{path}' not found.")
         except LibraryError as exc:
-            self._send_json(exc.status_code, {"error": str(exc)})
+            headers = (
+                [self._session_cookie_header("", clear=True)]
+                if isinstance(exc, UnauthorizedError) and exc.error_code == "SESSION_EXPIRED"
+                else None
+            )
+            self._send_json(exc.status_code, {"error": str(exc), "code": exc.error_code}, extra_headers=headers)
         except Exception as exc:  # pragma: no cover - defensive fallback
             self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"Internal error: {exc}"})
 
@@ -240,6 +371,7 @@ def main() -> None:
     host = os.environ.get("HOST", "127.0.0.1")
     db_path = os.environ.get("LIBRARY_DB_PATH") or os.path.join(BASE_DIR, "library.db")
     db = LibraryDB(db_path=db_path)
+    db.ensure_admin_from_env()
     db.seed_sample_data()
     server = create_server(db=db, host=host, port=port)
     print(f"Library Management System running at http://{host}:{server.server_address[1]}")
